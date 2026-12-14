@@ -1,0 +1,15 @@
+# .NET / Visual Studio
+bin/
+obj/
+publish/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+*.pdb
+
+# macOS / Windows OS files
+.DS_Store
+Thumbs.db
+Desktop.ini

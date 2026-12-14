@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Drawboard">
+  <meta name="theme-color" content="#111318">
+  <title>iPad Drawboard</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="dock-left">
+    <!-- Top Status & Quick Options Bar -->
+    <header id="topbar">
+      <div class="status-group">
+        <span id="statusDot" class="dot disconnected"></span>
+        <span id="statusText">連線中...</span>
+        <span id="rttText" class="meta-pill">-- ms</span>
+        <span id="monitorText" class="meta-pill">1920×1080</span>
+      </div>
+
+      <div class="controls-group">
+        <button id="btnPencilOnly" class="chip active" type="button" title="防手掌誤觸：只接收 Apple Pencil">僅 Pencil</button>
+        <button id="btnTrail" class="chip active" type="button" title="在 iPad 上顯示淡出筆跡回饋">筆跡殘影</button>
+        <button id="btnDock" class="chip" type="button" title="切換快捷鍵列位置">左/右/隱</button>
+        <button id="btnFullscreen" class="chip" type="button" title="切換全螢幕">全螢幕</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace: Express Keys + Drawing Pad -->
+    <main id="workspace">
+      <aside id="sidebar" aria-label="快捷鍵列">
+        <button id="btnEraser" class="key-btn toggle-btn" type="button">
+          <span class="key-main">橡皮擦</span>
+          <span class="key-sub">Pen Flag</span>
+        </button>
+
+        <div class="key-divider"></div>
+
+        <button class="key-btn tap-btn" type="button" data-tap="Control,Z">
+          <span class="key-main">復原</span>
+          <span class="key-sub">Ctrl+Z</span>
+        </button>
+        <button class="key-btn tap-btn" type="button" data-tap="Control,Y">
+          <span class="key-main">重做</span>
+          <span class="key-sub">Ctrl+Y</span>
+        </button>
+
+        <div class="key-divider"></div>
+
+        <div class="key-row">
+          <button class="key-btn tap-btn compact" type="button" data-tap="BracketLeft">
+            <span class="key-main">[</span>
+            <span class="key-sub">縮小</span>
+          </button>
+          <button class="key-btn tap-btn compact" type="button" data-tap="BracketRight">
+            <span class="key-main">]</span>
+            <span class="key-sub">放大</span>
+          </button>
+        </div>
+
+        <div class="key-divider"></div>
+
+        <button class="key-btn hold-btn" type="button" data-hold="Space">
+          <span class="key-main">平移</span>
+          <span class="key-sub">按住 Space</span>
+        </button>
+        <button class="key-btn hold-btn" type="button" data-hold="Alt">
+          <span class="key-main">吸管</span>
+          <span class="key-sub">按住 Alt</span>
+        </button>
+        <button class="key-btn hold-btn" type="button" data-hold="Shift">
+          <span class="key-main">Shift</span>
+          <span class="key-sub">按住直線</span>
+        </button>
+        <button class="key-btn hold-btn" type="button" data-hold="Control">
+          <span class="key-main">Ctrl</span>
+          <span class="key-sub">按住修飾</span>
+        </button>
+        <button id="btnBarrel" class="key-btn" type="button">
+          <span class="key-main">右鍵</span>
+          <span class="key-sub">按住筆鍵</span>
+        </button>
+      </aside>
+
+      <section id="padContainer">
+        <canvas id="padCanvas"></canvas>
+        <div id="hudOverlay">
+          <span id="hudPressure">壓感 0%</span>
+          <span id="hudTilt">傾角 0°, 0°</span>
+        </div>
+        <div id="toast" class="hidden"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

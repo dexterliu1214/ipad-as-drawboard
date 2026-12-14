@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>iPad Drawboard — 把 iPad + Apple Pencil 變成 Windows 繪圖板</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181c26;
+      --border: #2a3144;
+      --accent: #4da3ff;
+      --accent-soft: rgba(77, 163, 255, 0.18);
+      --text: #eef1f7;
+      --muted: #98a3ba;
+      --ok: #5be397;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      line-height: 1.6;
+      padding: 24px 16px 48px;
+    }
+    .container { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+    header {
+      background: linear-gradient(135deg, #182032 0%, #141824 100%);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 24px;
+    }
+    h1 { font-size: 28px; margin-bottom: 8px; }
+    .subtitle { color: var(--muted); font-size: 15px; margin-bottom: 20px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 12px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 14px;
+      text-decoration: none; cursor: pointer; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text);
+    }
+    .btn.primary { background: var(--accent); color: #091320; border-color: var(--accent); }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    h2 { font-size: 18px; margin-bottom: 10px; }
+    p, li { color: var(--muted); font-size: 14px; }
+    ul { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+    .connect-form {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;
+    }
+    input[type="text"] {
+      flex: 1 1 220px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0e1118;
+      color: var(--text);
+      font-size: 15px;
+    }
+    .note {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(77, 163, 255, 0.08);
+      border: 1px solid rgba(77, 163, 255, 0.25);
+      font-size: 13px;
+      color: #bfd9f8;
+    }
+    .canvas-wrap {
+      margin-top: 12px;
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #10131b;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 300px;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .hud {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-top: 10px; font-size: 13px; color: var(--muted);
+    }
+    .metrics { font-variant-numeric: tabular-nums; color: var(--ok); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>iPad Drawboard</h1>
+      <p class="subtitle">
+        讓 iPad + Apple Pencil 透過 Wi-Fi 區網變成 Windows 10/11 原生 Windows Ink 繪圖板。<br>
+        iPad 免裝 App、Windows 免裝驅動，支援壓感、傾角、懸停與側邊快捷鍵。
+      </p>
+      <div class="btn-row">
+        <a class="btn primary" href="https://github.com/dexterliu1214/ipad-as-drawboard/releases/latest">
+          下載 Windows 執行檔 (.exe)
+        </a>
+        <a class="btn" href="https://github.com/dexterliu1214/ipad-as-drawboard">
+          查看 GitHub 原始碼與說明
+        </a>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>1. 連線到你的 Windows 電腦</h2>
+      <p>
+        在 Windows 啟動 <code>iPadDrawboard-win-x64.exe</code> 後，最簡單的方式是直接用 iPad 相機掃描視窗上的 QR Code；
+        或者在下方輸入 Windows 視窗顯示的區網 IP 跳轉進入繪圖板：
+      </p>
+      <form id="connectForm" class="connect-form">
+        <input id="hostInput" type="text" placeholder="例如 192.168.1.50:8765" inputmode="url" autocomplete="off">
+        <button class="btn primary" type="submit">前往繪圖板</button>
+      </form>
+      <div class="note">
+        <strong>為什麼需要跳轉到 <code>http://區網IP:8765</code>？</strong><br>
+        GitHub Pages 強制使用 HTTPS，Safari 基於 Mixed Content 安全規範會阻擋 HTTPS 網頁連往本機未加密的 <code>ws://</code>。
+        因此 Windows 執行檔本身已內建完整繪圖板網頁伺服器，跳轉後即可在區網內低延遲直連（即使沒有外網也能使用）。
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>2. Apple Pencil 壓感 / 傾角即時測試畫板（本機離線試畫）</h2>
+      <p>在還沒連電腦前，可以直接用 Apple Pencil 在下方區域測試瀏覽器是否能讀取壓感與傾角：</p>
+      <div class="canvas-wrap">
+        <canvas id="testCanvas"></canvas>
+      </div>
+      <div class="hud">
+        <span id="metrics" class="metrics">裝置：待機中 | 壓感：0% | 傾角：0°, 0°</span>
+        <button id="clearBtn" class="btn" type="button" style="padding: 6px 12px; font-size: 13px;">清除畫布</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>3. 繪圖軟體壓感設定備忘</h2>
+      <ul>
+        <li><strong>Clip Studio Paint</strong>：環境設定 → 數位板 → 選擇 <code>Tablet PC</code>。</li>
+        <li><strong>Krita</strong>：設定 Krita → 數位板設定 → 選擇 <code>Windows 8+ Pointer Input (Windows Ink)</code>。</li>
+        <li><strong>Photoshop / Blender / OneNote</strong>：預設即支援 Windows Ink 壓感。</li>
+      </ul>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      const form = document.getElementById("connectForm");
+      const input = document.getElementById("hostInput");
+      const saved = localStorage.getItem("ipad-drawboard-host");
+      if (saved) input.value = saved;
+
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        let val = input.value.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+        if (!val) return;
+        if (!val.includes(":")) val += ":8765";
+        localStorage.setItem("ipad-drawboard-host", val);
+        window.location.href = `http://${val}/`;
+      });
+
+      const canvas = document.getElementById("testCanvas");
+      const ctx = canvas.getContext("2d");
+      const metricsEl = document.getElementById("metrics");
+      const clearBtn = document.getElementById("clearBtn");
+
+      let dpr = window.devicePixelRatio || 1;
+      let drawing = false;
+      let lastPt = null;
+
+      function resize() {
+        const rect = canvas.getBoundingClientRect();
+        dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function getPt(ev) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+      }
+
+      canvas.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        canvas.setPointerCapture(ev.pointerId);
+        drawing = true;
+        lastPt = getPt(ev);
+      });
+
+      canvas.addEventListener("pointermove", (ev) => {
+        const p = ev.pressure || (drawing ? 0.5 : 0);
+        const tx = Math.round(ev.tiltX || 0);
+        const ty = Math.round(ev.tiltY || 0);
+        metricsEl.textContent = `裝置：${ev.pointerType} | 壓感：${Math.round(p * 100)}% | 傾角：${tx}°, ${ty}°`;
+
+        if (!drawing || !lastPt) return;
+        ev.preventDefault();
+        const pt = getPt(ev);
+        ctx.strokeStyle = "#4da3ff";
+        ctx.lineCap = "round";
+        ctx.lineWidth = Math.max(1.2, p * 14);
+        ctx.beginPath();
+        ctx.moveTo(lastPt.x, lastPt.y);
+        ctx.lineTo(pt.x, pt.y);
+        ctx.stroke();
+        lastPt = pt;
+      });
+
+      const end = () => { drawing = false; lastPt = null; };
+      canvas.addEventListener("pointerup", end);
+      canvas.addEventListener("pointercancel", end);
+      canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+      canvas.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
+
+      clearBtn.addEventListener("click", () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      });
+
+      window.addEventListener("resize", resize);
+      resize();
+    })();
+  </script>
+</body>
+</html>

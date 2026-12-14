@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>iPadDrawboard.Host</AssemblyName>
+    <RootNamespace>iPadDrawboard.Host</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>Use iPad + Apple Pencil as a Windows Ink drawing tablet over Wi-Fi</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot\index.html" LogicalName="wwwroot/index.html" />
+    <EmbeddedResource Include="wwwroot\styles.css" LogicalName="wwwroot/styles.css" />
+    <EmbeddedResource Include="wwwroot\app.js" LogicalName="wwwroot/app.js" />
+    <EmbeddedResource Include="wwwroot\manifest.json" LogicalName="wwwroot/manifest.json" />
+    <EmbeddedResource Include="wwwroot\icon.svg" LogicalName="wwwroot/icon.svg" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Update="wwwroot\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>

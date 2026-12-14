@@ -1,0 +1,594 @@
+using QRCoder;
+using iPadDrawboard.Host.Models;
+using iPadDrawboard.Host.Native;
+using iPadDrawboard.Host.Server;
+using DrawingBitmap = System.Drawing.Bitmap;
+using DrawingColor = System.Drawing.Color;
+using DrawingFont = System.Drawing.Font;
+using DrawingFontStyle = System.Drawing.FontStyle;
+using DrawingImage = System.Drawing.Image;
+using DrawingPoint = System.Drawing.Point;
+using DrawingRectangle = System.Drawing.Rectangle;
+using DrawingSize = System.Drawing.Size;
+using WinFormsTimer = System.Windows.Forms.Timer;
+
+namespace iPadDrawboard.Host.UI;
+
+public sealed class MainForm : Form
+{
+    private readonly TabletConfig _config;
+    private readonly SyntheticPenInjector _penInjector;
+    private readonly TabletWebServer _server;
+    private readonly WinFormsTimer _uiTimer;
+
+    private readonly PictureBox _qrPictureBox;
+    private readonly TextBox _urlTextBox;
+    private readonly ComboBox _networkComboBox;
+    private readonly ComboBox _monitorComboBox;
+    private readonly CheckBox _lockAspectCheckBox;
+    private readonly TrackBoxPanel _gammaPanel;
+
+    private readonly Label _connectionBadge;
+    private readonly Label _penStateLabel;
+    private readonly Label _coordsLabel;
+    private readonly Label _rateLabel;
+    private readonly ProgressBar _pressureBar;
+    private readonly Label _pressureValueLabel;
+    private readonly Label _errorLabel;
+
+    private readonly NotifyIcon _trayIcon;
+    private bool _allowExit;
+
+    public MainForm(
+        TabletConfig config,
+        SyntheticPenInjector penInjector,
+        TabletWebServer server)
+    {
+        _config = config;
+        _penInjector = penInjector;
+        _server = server;
+
+        Text = "iPad Drawboard Host — Windows Ink 繪圖板接收端";
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new DrawingSize(760, 500);
+        BackColor = DrawingColor.FromArgb(24, 26, 32);
+        ForeColor = DrawingColor.FromArgb(238, 240, 245);
+        Font = new DrawingFont("Segoe UI", 9.5f);
+
+        // === Left column: Connection & QR ===
+        var leftCard = CreateCard(18, 18, 300, 464);
+        Controls.Add(leftCard);
+
+        var titleLabel = new Label
+        {
+            Text = "iPad 掃碼連線",
+            Font = new DrawingFont("Segoe UI", 12f, DrawingFontStyle.Bold),
+            ForeColor = DrawingColor.White,
+            Location = new DrawingPoint(16, 14),
+            AutoSize = true
+        };
+        leftCard.Controls.Add(titleLabel);
+
+        var subtitleLabel = new Label
+        {
+            Text = "請確認 iPad 與電腦在同一個 Wi-Fi 區網",
+            ForeColor = DrawingColor.FromArgb(165, 173, 190),
+            Location = new DrawingPoint(16, 40),
+            Size = new DrawingSize(268, 20)
+        };
+        leftCard.Controls.Add(subtitleLabel);
+
+        var qrFrame = new Panel
+        {
+            BackColor = DrawingColor.White,
+            Location = new DrawingPoint(30, 68),
+            Size = new DrawingSize(240, 240),
+            Padding = new Padding(8)
+        };
+        _qrPictureBox = new PictureBox
+        {
+            Dock = DockStyle.Fill,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BackColor = DrawingColor.White
+        };
+        qrFrame.Controls.Add(_qrPictureBox);
+        leftCard.Controls.Add(qrFrame);
+
+        var netLabel = new Label
+        {
+            Text = "網卡位址 (IPv4)：",
+            ForeColor = DrawingColor.FromArgb(180, 188, 204),
+            Location = new DrawingPoint(16, 320),
+            AutoSize = true
+        };
+        leftCard.Controls.Add(netLabel);
+
+        _networkComboBox = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Location = new DrawingPoint(16, 342),
+            Size = new DrawingSize(222, 28),
+            BackColor = DrawingColor.FromArgb(36, 40, 50),
+            ForeColor = DrawingColor.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        _networkComboBox.SelectedIndexChanged += (_, _) => UpdateUrlAndQr();
+        leftCard.Controls.Add(_networkComboBox);
+
+        var refreshNetBtn = CreateButton("↻", 244, 341, 40, 27);
+        refreshNetBtn.Click += (_, _) => LoadNetworkAddresses();
+        leftCard.Controls.Add(refreshNetBtn);
+
+        _urlTextBox = new TextBox
+        {
+            ReadOnly = true,
+            Location = new DrawingPoint(16, 380),
+            Size = new DrawingSize(200, 26),
+            BackColor = DrawingColor.FromArgb(18, 20, 26),
+            ForeColor = DrawingColor.FromArgb(120, 200, 255),
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        leftCard.Controls.Add(_urlTextBox);
+
+        var copyUrlBtn = CreateButton("複製", 222, 379, 62, 27);
+        copyUrlBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrEmpty(_urlTextBox.Text))
+            {
+                try { Clipboard.SetText(_urlTextBox.Text); } catch { return; }
+                copyUrlBtn.Text = "已複製";
+                var reset = new WinFormsTimer { Interval = 1200 };
+                reset.Tick += (_, _) =>
+                {
+                    copyUrlBtn.Text = "複製";
+                    reset.Stop();
+                    reset.Dispose();
+                };
+                reset.Start();
+            }
+        };
+        leftCard.Controls.Add(copyUrlBtn);
+
+        var firewallHint = new Label
+        {
+            Text = "提示：若 iPad 連不上，請在 Windows 防火牆允許 TCP Port " + _server.Port + "。",
+            ForeColor = DrawingColor.FromArgb(145, 155, 172),
+            Location = new DrawingPoint(16, 416),
+            Size = new DrawingSize(268, 38)
+        };
+        leftCard.Controls.Add(firewallHint);
+
+        // === Right top card: Live Status ===
+        var statusCard = CreateCard(334, 18, 408, 210);
+        Controls.Add(statusCard);
+
+        var statusHeader = new Label
+        {
+            Text = "即時輸入狀態",
+            Font = new DrawingFont("Segoe UI", 11f, DrawingFontStyle.Bold),
+            ForeColor = DrawingColor.White,
+            Location = new DrawingPoint(16, 14),
+            AutoSize = true
+        };
+        statusCard.Controls.Add(statusHeader);
+
+        _connectionBadge = new Label
+        {
+            Text = "● 等待 iPad 連線",
+            Font = new DrawingFont("Segoe UI", 9.5f, DrawingFontStyle.Bold),
+            ForeColor = DrawingColor.FromArgb(245, 185, 70),
+            Location = new DrawingPoint(170, 16),
+            Size = new DrawingSize(222, 22),
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        statusCard.Controls.Add(_connectionBadge);
+
+        _penStateLabel = new Label
+        {
+            Text = "狀態：待機中",
+            Location = new DrawingPoint(16, 50),
+            Size = new DrawingSize(210, 22)
+        };
+        statusCard.Controls.Add(_penStateLabel);
+
+        _rateLabel = new Label
+        {
+            Text = "頻率：0 Hz",
+            Location = new DrawingPoint(240, 50),
+            Size = new DrawingSize(152, 22),
+            TextAlign = ContentAlignment.MiddleRight,
+            ForeColor = DrawingColor.FromArgb(165, 173, 190)
+        };
+        statusCard.Controls.Add(_rateLabel);
+
+        _coordsLabel = new Label
+        {
+            Text = "座標：(0, 0)    傾角：(0°, 0°)",
+            Location = new DrawingPoint(16, 78),
+            Size = new DrawingSize(376, 22),
+            ForeColor = DrawingColor.FromArgb(190, 198, 212)
+        };
+        statusCard.Controls.Add(_coordsLabel);
+
+        var pressureLabel = new Label
+        {
+            Text = "壓感 (0 ~ 1024)：",
+            Location = new DrawingPoint(16, 112),
+            AutoSize = true,
+            ForeColor = DrawingColor.FromArgb(180, 188, 204)
+        };
+        statusCard.Controls.Add(pressureLabel);
+
+        _pressureValueLabel = new Label
+        {
+            Text = "0",
+            Location = new DrawingPoint(310, 112),
+            Size = new DrawingSize(82, 20),
+            TextAlign = ContentAlignment.MiddleRight
+        };
+        statusCard.Controls.Add(_pressureValueLabel);
+
+        _pressureBar = new ProgressBar
+        {
+            Location = new DrawingPoint(16, 136),
+            Size = new DrawingSize(376, 18),
+            Minimum = 0,
+            Maximum = 1024,
+            Style = ProgressBarStyle.Continuous
+        };
+        statusCard.Controls.Add(_pressureBar);
+
+        _errorLabel = new Label
+        {
+            Text = _penInjector.LastError ?? "Windows Ink 虛擬筆已就緒",
+            Location = new DrawingPoint(16, 166),
+            Size = new DrawingSize(376, 36),
+            ForeColor = _penInjector.IsDeviceReady
+                ? DrawingColor.FromArgb(110, 215, 150)
+                : DrawingColor.FromArgb(255, 110, 110)
+        };
+        statusCard.Controls.Add(_errorLabel);
+
+        // === Right bottom card: Tablet Settings ===
+        var settingsCard = CreateCard(334, 244, 408, 238);
+        Controls.Add(settingsCard);
+
+        var settingsHeader = new Label
+        {
+            Text = "繪圖板映射設定",
+            Font = new DrawingFont("Segoe UI", 11f, DrawingFontStyle.Bold),
+            ForeColor = DrawingColor.White,
+            Location = new DrawingPoint(16, 14),
+            AutoSize = true
+        };
+        settingsCard.Controls.Add(settingsHeader);
+
+        var monitorLabel = new Label
+        {
+            Text = "映射目標螢幕：",
+            Location = new DrawingPoint(16, 48),
+            AutoSize = true,
+            ForeColor = DrawingColor.FromArgb(180, 188, 204)
+        };
+        settingsCard.Controls.Add(monitorLabel);
+
+        _monitorComboBox = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Location = new DrawingPoint(16, 70),
+            Size = new DrawingSize(330, 28),
+            BackColor = DrawingColor.FromArgb(36, 40, 50),
+            ForeColor = DrawingColor.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        _monitorComboBox.SelectedIndexChanged += (_, _) => ApplySelectedMonitor();
+        settingsCard.Controls.Add(_monitorComboBox);
+
+        var refreshMonBtn = CreateButton("↻", 352, 69, 40, 27);
+        refreshMonBtn.Click += (_, _) => LoadMonitors();
+        settingsCard.Controls.Add(refreshMonBtn);
+
+        _lockAspectCheckBox = new CheckBox
+        {
+            Text = "鎖定長寬比（在 iPad 顯示對應區域框，避免畫圓變橢圓）",
+            Checked = _config.LockAspectRatio,
+            Location = new DrawingPoint(16, 108),
+            Size = new DrawingSize(376, 24),
+            ForeColor = DrawingColor.FromArgb(225, 230, 240)
+        };
+        _lockAspectCheckBox.CheckedChanged += (_, _) =>
+        {
+            _config.LockAspectRatio = _lockAspectCheckBox.Checked;
+        };
+        settingsCard.Controls.Add(_lockAspectCheckBox);
+
+        _gammaPanel = new TrackBoxPanel(_config);
+        _gammaPanel.Location = new DrawingPoint(16, 142);
+        _gammaPanel.Size = new DrawingSize(376, 80);
+        settingsCard.Controls.Add(_gammaPanel);
+
+        // === System Tray ===
+        var trayMenu = new ContextMenuStrip();
+        trayMenu.Items.Add("顯示主視窗", null, (_, _) => RestoreFromTray());
+        trayMenu.Items.Add(new ToolStripSeparator());
+        trayMenu.Items.Add("結束程式", null, (_, _) =>
+        {
+            _allowExit = true;
+            Close();
+        });
+
+        _trayIcon = new NotifyIcon
+        {
+            Icon = SystemIcons.Application,
+            Text = "iPad Drawboard Host",
+            ContextMenuStrip = trayMenu,
+            Visible = true
+        };
+        _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+
+        // Populate data
+        LoadMonitors();
+        LoadNetworkAddresses();
+
+        // 20 FPS UI telemetry timer
+        _uiTimer = new WinFormsTimer { Interval = 50 };
+        _uiTimer.Tick += (_, _) => RefreshTelemetry();
+        _uiTimer.Start();
+    }
+
+    private static Panel CreateCard(int x, int y, int width, int height)
+    {
+        return new Panel
+        {
+            Location = new DrawingPoint(x, y),
+            Size = new DrawingSize(width, height),
+            BackColor = DrawingColor.FromArgb(32, 35, 44)
+        };
+    }
+
+    private static Button CreateButton(string text, int x, int y, int width, int height)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            Location = new DrawingPoint(x, y),
+            Size = new DrawingSize(width, height),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = DrawingColor.FromArgb(52, 58, 74),
+            ForeColor = DrawingColor.White,
+            Cursor = Cursors.Hand
+        };
+        btn.FlatAppearance.BorderColor = DrawingColor.FromArgb(72, 80, 100);
+        return btn;
+    }
+
+    private void LoadNetworkAddresses()
+    {
+        var list = NetworkHelper.GetCandidateAddresses();
+        _networkComboBox.Items.Clear();
+        foreach (var item in list)
+        {
+            _networkComboBox.Items.Add(item);
+        }
+
+        if (_networkComboBox.Items.Count > 0)
+        {
+            _networkComboBox.SelectedIndex = 0;
+        }
+    }
+
+    private void UpdateUrlAndQr()
+    {
+        if (_networkComboBox.SelectedItem is not NetworkAddressOption opt)
+            return;
+
+        string url = $"http://{opt.IpAddress}:{_server.Port}/";
+        _urlTextBox.Text = url;
+
+        try
+        {
+            using var qrGenerator = new QRCodeGenerator();
+            using var qrData = qrGenerator.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
+            using var pngQr = new PngByteQRCode(qrData);
+            byte[] pngBytes = pngQr.GetGraphic(8);
+
+            using var ms = new MemoryStream(pngBytes);
+            using var tempImg = DrawingImage.FromStream(ms);
+            var oldImg = _qrPictureBox.Image;
+            _qrPictureBox.Image = new DrawingBitmap(tempImg);
+            oldImg?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _errorLabel.Text = $"QR Code 產生失敗：{ex.Message}";
+            _errorLabel.ForeColor = DrawingColor.FromArgb(255, 110, 110);
+        }
+    }
+
+    private void LoadMonitors()
+    {
+        _monitorComboBox.Items.Clear();
+        var screens = Screen.AllScreens;
+        int primaryIndex = 0;
+
+        for (int i = 0; i < screens.Length; i++)
+        {
+            var s = screens[i];
+            string primaryTag = s.Primary ? " [主螢幕]" : "";
+            string label = $"螢幕 {i + 1}{primaryTag} ({s.Bounds.Width}×{s.Bounds.Height})";
+            _monitorComboBox.Items.Add(new MonitorOption($"screen-{i}", label, s.Bounds));
+            if (s.Primary) primaryIndex = i;
+        }
+
+        if (screens.Length > 1)
+        {
+            var unionBounds = SystemInformation.VirtualScreen;
+            _monitorComboBox.Items.Add(new MonitorOption(
+                "all",
+                $"所有螢幕合併 ({unionBounds.Width}×{unionBounds.Height})",
+                unionBounds));
+        }
+
+        if (_monitorComboBox.Items.Count > 0)
+        {
+            _monitorComboBox.SelectedIndex = primaryIndex;
+        }
+    }
+
+    private void ApplySelectedMonitor()
+    {
+        if (_monitorComboBox.SelectedItem is MonitorOption opt)
+        {
+            _config.SetTargetMonitor(opt);
+        }
+    }
+
+    private void RefreshTelemetry()
+    {
+        var snap = _penInjector.GetSnapshot(_server.IsClientConnected, _server.ClientAddress);
+
+        if (snap.IsConnected)
+        {
+            _connectionBadge.Text = $"● 已連線 ({snap.ClientAddress})";
+            _connectionBadge.ForeColor = DrawingColor.FromArgb(95, 225, 145);
+        }
+        else
+        {
+            _connectionBadge.Text = "● 等待 iPad 連線";
+            _connectionBadge.ForeColor = DrawingColor.FromArgb(245, 185, 70);
+        }
+
+        _penStateLabel.Text = $"狀態：{snap.PenStateText}";
+        _rateLabel.Text = $"頻率：{snap.PacketsPerSecond:0} Hz";
+        _coordsLabel.Text = $"座標：({snap.ScreenX}, {snap.ScreenY})    傾角：({snap.TiltX}°, {snap.TiltY}°)";
+
+        int clampedPressure = (int)Math.Clamp(snap.Pressure, 0u, 1024u);
+        _pressureBar.Value = clampedPressure;
+        _pressureValueLabel.Text = clampedPressure.ToString();
+
+        if (!string.IsNullOrEmpty(snap.LastError))
+        {
+            _errorLabel.Text = snap.LastError;
+            _errorLabel.ForeColor = DrawingColor.FromArgb(255, 115, 115);
+        }
+        else if (_penInjector.IsDeviceReady)
+        {
+            _errorLabel.Text = "Windows Ink 虛擬筆運作正常";
+            _errorLabel.ForeColor = DrawingColor.FromArgb(110, 215, 150);
+        }
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState == FormWindowState.Minimized)
+        {
+            Hide();
+            _trayIcon.ShowBalloonTip(
+                1500,
+                "iPad Drawboard Host",
+                "已最小化到系統匣，繪圖板仍在背景運作中。",
+                ToolTipIcon.Info);
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_allowExit && e.CloseReason == CloseReason.UserClosing)
+        {
+            // Close directly when user clicks X so exiting is intuitive
+            _allowExit = true;
+        }
+
+        _uiTimer.Stop();
+        _uiTimer.Dispose();
+        _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        _qrPictureBox.Image?.Dispose();
+        base.OnFormClosing(e);
+    }
+
+    private sealed class TrackBoxPanel : Panel
+    {
+        private readonly TrackBar _trackBar;
+        private readonly Label _valueLabel;
+
+        public TrackBoxPanel(TabletConfig config)
+        {
+            BackColor = DrawingColor.Transparent;
+
+            var title = new Label
+            {
+                Text = "壓感曲線 (Gamma)：",
+                Location = new DrawingPoint(0, 0),
+                AutoSize = true,
+                ForeColor = DrawingColor.FromArgb(180, 188, 204)
+            };
+            Controls.Add(title);
+
+            _valueLabel = new Label
+            {
+                Text = "1.00 (標準線性)",
+                Location = new DrawingPoint(180, 0),
+                Size = new DrawingSize(196, 20),
+                TextAlign = ContentAlignment.MiddleRight,
+                ForeColor = DrawingColor.FromArgb(120, 200, 255)
+            };
+            Controls.Add(_valueLabel);
+
+            _trackBar = new TrackBar
+            {
+                Location = new DrawingPoint(0, 24),
+                Size = new DrawingSize(376, 36),
+                Minimum = 40,   // 0.40 (軟)
+                Maximum = 220,  // 2.20 (硬)
+                Value = 100,    // 1.00 (線性)
+                TickFrequency = 20,
+                BackColor = DrawingColor.FromArgb(32, 35, 44)
+            };
+            _trackBar.ValueChanged += (_, _) =>
+            {
+                double gamma = _trackBar.Value / 100.0;
+                config.PressureGamma = gamma;
+                string desc = gamma switch
+                {
+                    < 0.85 => "輕筆觸 / 較軟",
+                    > 1.15 => "重筆觸 / 較硬",
+                    _ => "標準線性"
+                };
+                _valueLabel.Text = $"{gamma:0.00} ({desc})";
+            };
+            Controls.Add(_trackBar);
+
+            var leftHint = new Label
+            {
+                Text = "軟 (輕壓即重)",
+                Location = new DrawingPoint(2, 60),
+                AutoSize = true,
+                Font = new DrawingFont("Segoe UI", 8f),
+                ForeColor = DrawingColor.FromArgb(140, 148, 165)
+            };
+            var rightHint = new Label
+            {
+                Text = "硬 (需用力壓)",
+                Location = new DrawingPoint(290, 60),
+                Size = new DrawingSize(86, 16),
+                TextAlign = ContentAlignment.MiddleRight,
+                Font = new DrawingFont("Segoe UI", 8f),
+                ForeColor = DrawingColor.FromArgb(140, 148, 165)
+            };
+            Controls.Add(leftHint);
+            Controls.Add(rightHint);
+        }
+    }
+}
