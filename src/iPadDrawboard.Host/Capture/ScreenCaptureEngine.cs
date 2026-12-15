@@ -220,7 +220,7 @@ public sealed class ScreenCaptureEngine : IDisposable
                                     SampleDescription = new SampleDescription(1, 0),
                                     Usage = ResourceUsage.Staging,
                                     BindFlags = BindFlags.None,
-                                    CpuAccessFlags = CpuAccessFlags.Read,
+                                    CPUAccessFlags = CpuAccessFlags.Read,
                                     MiscFlags = ResourceOptionFlags.None
                                 };
 
@@ -281,7 +281,7 @@ public sealed class ScreenCaptureEngine : IDisposable
                 _d3dContext.CopyResource(_stagingTexture, desktopTexture);
             }
 
-            var mapped = _d3dContext.Map(_stagingTexture, 0, MapMode.Read, MapFlags.None);
+            var mapped = _d3dContext.Map(_stagingTexture, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
             try
             {
                 CopyMappedToBitmap(mapped.DataPointer, (int)mapped.RowPitch, _currentBitmap);
