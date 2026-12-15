@@ -18,16 +18,26 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="wwwroot\index.html" LogicalName="wwwroot/index.html" />
-    <EmbeddedResource Include="wwwroot\styles.css" LogicalName="wwwroot/styles.css" />
-    <EmbeddedResource Include="wwwroot\app.js" LogicalName="wwwroot/app.js" />
-    <EmbeddedResource Include="wwwroot\manifest.json" LogicalName="wwwroot/manifest.json" />
-    <EmbeddedResource Include="wwwroot\icon.svg" LogicalName="wwwroot/icon.svg" />
+    <EmbeddedResource Include="wwwroot\index.html">
+      <LogicalName>wwwroot/index.html</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="wwwroot\styles.css">
+      <LogicalName>wwwroot/styles.css</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="wwwroot\app.js">
+      <LogicalName>wwwroot/app.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="wwwroot\manifest.json">
+      <LogicalName>wwwroot/manifest.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="wwwroot\icon.svg">
+      <LogicalName>wwwroot/icon.svg</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
     <Content Update="wwwroot\**\*">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
       <CopyToPublishDirectory>Never</CopyToPublishDirectory>
     </Content>
   </ItemGroup>

@@ -93,7 +93,8 @@ public sealed class TabletWebServer : IAsyncDisposable
             KeepAliveInterval = TimeSpan.FromSeconds(15)
         });
 
-        if (Directory.Exists(webRoot))
+        bool hasDiskWebRoot = File.Exists(Path.Combine(webRoot, "index.html"));
+        if (hasDiskWebRoot)
         {
             var fileProvider = new PhysicalFileProvider(webRoot);
             app.UseDefaultFiles(new DefaultFilesOptions
@@ -118,7 +119,9 @@ public sealed class TabletWebServer : IAsyncDisposable
         app.MapGet("/api/health", () => Results.Ok(new
         {
             status = "ok",
-            deviceReady = _penInjector.IsDeviceReady
+            deviceReady = _penInjector.IsDeviceReady,
+            webRoot = hasDiskWebRoot ? webRoot : "(embedded)",
+            resources = typeof(TabletWebServer).Assembly.GetManifestResourceNames()
         }));
 
         app.Map("/ws", HandleWebSocketEndpointAsync);
@@ -148,25 +151,43 @@ public sealed class TabletWebServer : IAsyncDisposable
 
     private static void MapEmbeddedStaticAssets(WebApplication app)
     {
-        var assembly = Assembly.GetExecutingAssembly();
-        var assetMap = new Dictionary<string, (string ResourceName, string ContentType)>(StringComparer.OrdinalIgnoreCase)
+        var assembly = typeof(TabletWebServer).Assembly;
+        string[] allNames = assembly.GetManifestResourceNames();
+
+        string? FindResource(string fileName)
         {
-            ["/"] = ("wwwroot/index.html", "text/html; charset=utf-8"),
-            ["/index.html"] = ("wwwroot/index.html", "text/html; charset=utf-8"),
-            ["/styles.css"] = ("wwwroot/styles.css", "text/css; charset=utf-8"),
-            ["/app.js"] = ("wwwroot/app.js", "application/javascript; charset=utf-8"),
-            ["/manifest.json"] = ("wwwroot/manifest.json", "application/manifest+json; charset=utf-8"),
-            ["/icon.svg"] = ("wwwroot/icon.svg", "image/svg+xml")
+            return allNames.FirstOrDefault(n =>
+                n.Equals($"wwwroot/{fileName}", StringComparison.OrdinalIgnoreCase) ||
+                n.EndsWith($"/{fileName}", StringComparison.OrdinalIgnoreCase) ||
+                n.EndsWith($".{fileName}", StringComparison.OrdinalIgnoreCase) ||
+                n.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var assetMap = new Dictionary<string, (string FileName, string ContentType)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["/"] = ("index.html", "text/html; charset=utf-8"),
+            ["/index.html"] = ("index.html", "text/html; charset=utf-8"),
+            ["/styles.css"] = ("styles.css", "text/css; charset=utf-8"),
+            ["/app.js"] = ("app.js", "application/javascript; charset=utf-8"),
+            ["/manifest.json"] = ("manifest.json", "application/manifest+json; charset=utf-8"),
+            ["/icon.svg"] = ("icon.svg", "image/svg+xml")
         };
 
         foreach (var (route, info) in assetMap)
         {
-            string resName = info.ResourceName;
+            string? resolvedName = FindResource(info.FileName);
             string contentType = info.ContentType;
 
             app.MapGet(route, async context =>
             {
-                using Stream? stream = assembly.GetManifestResourceStream(resName);
+                if (resolvedName is null)
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    await context.Response.WriteAsync($"Embedded asset not found: {info.FileName}");
+                    return;
+                }
+
+                using Stream? stream = assembly.GetManifestResourceStream(resolvedName);
                 if (stream is null)
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
