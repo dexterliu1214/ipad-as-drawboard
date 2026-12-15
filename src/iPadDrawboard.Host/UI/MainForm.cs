@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Reflection;
+using System.Text;
 using QRCoder;
 using iPadDrawboard.Host.Models;
 using iPadDrawboard.Host.Native;
@@ -49,7 +51,8 @@ public sealed class MainForm : Form
         _penInjector = penInjector;
         _server = server;
 
-        Text = "iPad Drawboard Host — Windows Ink 繪圖板接收端";
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.2";
+        Text = $"iPad Drawboard Host v{version} — Windows Ink 繪圖板接收端";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -391,34 +394,72 @@ public sealed class MainForm : Form
 
     private void OpenFirewallRule()
     {
-        string ruleName = $"iPad Drawboard Host ({_server.Port})";
-        string args =
-            $"/c netsh advfirewall firewall delete rule name=\"{ruleName}\" >nul 2>&1 & " +
-            $"netsh advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow protocol=TCP localport={_server.Port} profile=any";
+        string exePath = Environment.ProcessPath ?? string.Empty;
+        string escapedExe = exePath.Replace("'", "''");
+        string tempDir = Path.GetTempPath();
+        string scriptPath = Path.Combine(tempDir, $"ipad-drawboard-fw-{Guid.NewGuid():N}.ps1");
+        string logPath = Path.Combine(tempDir, $"ipad-drawboard-fw-{Guid.NewGuid():N}.log");
+        string escapedLog = logPath.Replace("'", "''");
+
+        string psScript =
+            $"$ErrorActionPreference = 'Continue'\r\n" +
+            $"$port = {_server.Port}\r\n" +
+            $"$exePath = '{escapedExe}'\r\n" +
+            $"$logPath = '{escapedLog}'\r\n" +
+            $"$removed = 0\r\n" +
+            $"try {{\r\n" +
+            $"    $blocked = Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object {{\r\n" +
+            $"        $_.Program -like '*iPadDrawboard*' -or ($exePath -and $_.Program -eq $exePath)\r\n" +
+            $"    }} | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object {{ $_.Action -eq 'Block' }}\r\n" +
+            $"    if ($blocked) {{\r\n" +
+            $"        foreach ($rule in @($blocked)) {{\r\n" +
+            $"            Remove-NetFirewallRule -Name $rule.Name -ErrorAction SilentlyContinue\r\n" +
+            $"            $removed++\r\n" +
+            $"        }}\r\n" +
+            $"    }}\r\n" +
+            $"    Get-NetFirewallRule -DisplayName 'iPad Drawboard Host*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue\r\n" +
+            $"    New-NetFirewallRule -DisplayName \"iPad Drawboard Host (Port $port)\" -Direction Inbound -Protocol TCP -LocalPort $port -Profile Any -Action Allow -ErrorAction Stop | Out-Null\r\n" +
+            $"    if ($exePath -and (Test-Path $exePath)) {{\r\n" +
+            $"        New-NetFirewallRule -DisplayName 'iPad Drawboard Host (App)' -Direction Inbound -Protocol TCP -Program $exePath -Profile Any -Action Allow -ErrorAction Stop | Out-Null\r\n" +
+            $"    }}\r\n" +
+            $"    Set-Content -Path $logPath -Value \"OK|$removed\" -Encoding UTF8\r\n" +
+            $"}} catch {{\r\n" +
+            $"    Set-Content -Path $logPath -Value \"ERR|$($_.Exception.Message)\" -Encoding UTF8\r\n" +
+            $"    exit 1\r\n" +
+            $"}}\r\n";
 
         try
         {
+            // UTF-8 with BOM ensures Windows PowerShell 5.1 handles non-ASCII (e.g. Chinese) folder paths properly
+            File.WriteAllText(scriptPath, psScript, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
             using var proc = Process.Start(new ProcessStartInfo
             {
-                FileName = "cmd.exe",
-                Arguments = args,
+                FileName = "powershell.exe",
+                Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"",
                 Verb = "runas",
                 UseShellExecute = true,
                 WindowStyle = ProcessWindowStyle.Hidden
             });
-            proc?.WaitForExit(5000);
-            if (proc is { ExitCode: 0 })
+            proc?.WaitForExit(15000);
+
+            string result = File.Exists(logPath) ? File.ReadAllText(logPath, Encoding.UTF8).Trim() : string.Empty;
+            if (proc is { ExitCode: 0 } && result.StartsWith("OK|", StringComparison.Ordinal))
             {
+                string removedCount = result.Substring(3);
                 MessageBox.Show(
-                    $"已成功放行 Windows 防火牆 TCP Port {_server.Port}（私人與公用網路皆允許）！\n請重新用 iPad 開啟繪圖板網址。",
+                    $"已成功放行 Windows 防火牆（移除 {removedCount} 條封鎖規則，並允許程式與 TCP Port {_server.Port} 私人/公用網路連線）！\n\n請立刻用 iPad 重新整理繪圖板網址。",
                     "防火牆設定完成",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
             else
             {
+                string detail = result.StartsWith("ERR|", StringComparison.Ordinal)
+                    ? result.Substring(4)
+                    : $"ExitCode={proc?.ExitCode}";
                 MessageBox.Show(
-                    "防火牆規則可能未成功新增，請確認是否有授予系統管理員權限。",
+                    $"防火牆規則設定未完成（{detail}）。\n請確認已授予系統管理員權限。",
                     "防火牆設定提示",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
@@ -431,6 +472,11 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             MessageBox.Show($"無法設定防火牆：{ex.Message}", "錯誤", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            try { if (File.Exists(scriptPath)) File.Delete(scriptPath); } catch { }
+            try { if (File.Exists(logPath)) File.Delete(logPath); } catch { }
         }
     }
 
