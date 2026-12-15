@@ -14,7 +14,9 @@ public static class NetworkHelper
     private static readonly string[] VirtualKeywords =
     [
         "vethernet", "wsl", "hyper-v", "virtual", "vmware", "virtualbox",
-        "docker", "loopback", "bluetooth", "teredo", "isatap", "npcap"
+        "docker", "loopback", "bluetooth", "teredo", "isatap", "npcap",
+        "wintun", "wireguard", "tailscale", "zerotier", "clash", "mihomo",
+        "sing-box", "tun", "tap", "radmin", "hamachi", "openvpn", "nordlynx", "proton"
     ];
 
     public static List<NetworkAddressOption> GetCandidateAddresses()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using QRCoder;
 using iPadDrawboard.Host.Models;
 using iPadDrawboard.Host.Native;
@@ -53,13 +54,13 @@ public sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new DrawingSize(760, 500);
+        ClientSize = new DrawingSize(760, 520);
         BackColor = DrawingColor.FromArgb(24, 26, 32);
         ForeColor = DrawingColor.FromArgb(238, 240, 245);
         Font = new DrawingFont("Segoe UI", 9.5f);
 
         // === Left column: Connection & QR ===
-        var leftCard = CreateCard(18, 18, 300, 464);
+        var leftCard = CreateCard(18, 18, 300, 484);
         Controls.Add(leftCard);
 
         var titleLabel = new Label
@@ -152,14 +153,37 @@ public sealed class MainForm : Form
         };
         leftCard.Controls.Add(copyUrlBtn);
 
-        var firewallHint = new Label
+        var testLocalBtn = CreateButton("本機測試", 16, 414, 128, 28);
+        testLocalBtn.Click += (_, _) =>
         {
-            Text = "提示：若 iPad 連不上，請在 Windows 防火牆允許 TCP Port " + _server.Port + "。",
-            ForeColor = DrawingColor.FromArgb(145, 155, 172),
-            Location = new DrawingPoint(16, 416),
-            Size = new DrawingSize(268, 38)
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = $"http://127.0.0.1:{_server.Port}/",
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"無法開啟瀏覽器：{ex.Message}", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         };
-        leftCard.Controls.Add(firewallHint);
+        leftCard.Controls.Add(testLocalBtn);
+
+        var firewallBtn = CreateButton("一鍵放行防火牆", 150, 414, 134, 28);
+        firewallBtn.Click += (_, _) => OpenFirewallRule();
+        leftCard.Controls.Add(firewallBtn);
+
+        var listenHint = new Label
+        {
+            Text = $"監聽位址：{_server.BoundAddresses}",
+            ForeColor = DrawingColor.FromArgb(145, 155, 172),
+            Location = new DrawingPoint(16, 448),
+            Size = new DrawingSize(268, 28),
+            Font = new DrawingFont("Segoe UI", 8.5f)
+        };
+        leftCard.Controls.Add(listenHint);
 
         // === Right top card: Live Status ===
         var statusCard = CreateCard(334, 18, 408, 210);
@@ -253,7 +277,7 @@ public sealed class MainForm : Form
         statusCard.Controls.Add(_errorLabel);
 
         // === Right bottom card: Tablet Settings ===
-        var settingsCard = CreateCard(334, 244, 408, 238);
+        var settingsCard = CreateCard(334, 244, 408, 258);
         Controls.Add(settingsCard);
 
         var settingsHeader = new Label
@@ -363,6 +387,51 @@ public sealed class MainForm : Form
         };
         btn.FlatAppearance.BorderColor = DrawingColor.FromArgb(72, 80, 100);
         return btn;
+    }
+
+    private void OpenFirewallRule()
+    {
+        string ruleName = $"iPad Drawboard Host ({_server.Port})";
+        string args =
+            $"/c netsh advfirewall firewall delete rule name=\"{ruleName}\" >nul 2>&1 & " +
+            $"netsh advfirewall firewall add rule name=\"{ruleName}\" dir=in action=allow protocol=TCP localport={_server.Port} profile=any";
+
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = args,
+                Verb = "runas",
+                UseShellExecute = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            proc?.WaitForExit(5000);
+            if (proc is { ExitCode: 0 })
+            {
+                MessageBox.Show(
+                    $"已成功放行 Windows 防火牆 TCP Port {_server.Port}（私人與公用網路皆允許）！\n請重新用 iPad 開啟繪圖板網址。",
+                    "防火牆設定完成",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            else
+            {
+                MessageBox.Show(
+                    "防火牆規則可能未成功新增，請確認是否有授予系統管理員權限。",
+                    "防火牆設定提示",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // User canceled UAC prompt
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"無法設定防火牆：{ex.Message}", "錯誤", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void LoadNetworkAddresses()

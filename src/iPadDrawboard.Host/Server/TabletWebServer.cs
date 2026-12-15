@@ -4,7 +4,10 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using iPadDrawboard.Host.Models;
@@ -26,8 +29,11 @@ public sealed class TabletWebServer : IAsyncDisposable
     private WebSocket? _activeSocket;
     private string? _clientAddress;
     private CancellationTokenSource? _sessionCts;
+    private string _boundAddresses = string.Empty;
 
     public int Port => _port;
+
+    public string BoundAddresses => _boundAddresses;
 
     public bool IsClientConnected
     {
@@ -73,7 +79,12 @@ public sealed class TabletWebServer : IAsyncDisposable
         });
 
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls($"http://0.0.0.0:{_port}");
+        builder.WebHost.ConfigureKestrel(options =>
+        {
+            // Explicitly listen on all IPv4 and IPv6 interfaces (dual-stack)
+            // and take precedence over any ASPNETCORE_URLS environment variable.
+            options.ListenAnyIP(_port);
+        });
 
         var app = builder.Build();
 
@@ -114,6 +125,12 @@ public sealed class TabletWebServer : IAsyncDisposable
 
         _app = app;
         await app.StartAsync(ct);
+
+        var server = app.Services.GetRequiredService<IServer>();
+        var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses;
+        _boundAddresses = addresses is { Count: > 0 }
+            ? string.Join(", ", addresses)
+            : $"(未回報監聽位址，預期 Port {_port})";
     }
 
     private static string ResolveWebRoot()

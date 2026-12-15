@@ -9,7 +9,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>iPadDrawboard.Host</AssemblyName>
     <RootNamespace>iPadDrawboard.Host</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Description>Use iPad + Apple Pencil as a Windows Ink drawing tablet over Wi-Fi</Description>
   </PropertyGroup>
 
