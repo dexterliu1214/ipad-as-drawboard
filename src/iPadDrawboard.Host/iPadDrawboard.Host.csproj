@@ -10,7 +10,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>iPadDrawboard.Host</AssemblyName>
     <RootNamespace>iPadDrawboard.Host</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Description>Use iPad + Apple Pencil as a Windows Ink drawing tablet and mirrored pen display over Wi-Fi</Description>
   </PropertyGroup>
 

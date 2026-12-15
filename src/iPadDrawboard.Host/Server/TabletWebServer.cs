@@ -12,6 +12,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using iPadDrawboard.Host.Models;
 using iPadDrawboard.Host.Native;
+using iPadDrawboard.Host.Update;
 
 namespace iPadDrawboard.Host.Server;
 
@@ -122,6 +123,7 @@ public sealed class TabletWebServer : IAsyncDisposable
         app.MapGet("/api/health", () => Results.Ok(new
         {
             status = "ok",
+            version = AutoUpdater.GetCurrentVersionString(),
             deviceReady = _penInjector.IsDeviceReady,
             streamEnabled = _config.StreamEnabled,
             webRoot = hasDiskWebRoot ? webRoot : "(embedded)",

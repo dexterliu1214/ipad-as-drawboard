@@ -5,6 +5,7 @@ using QRCoder;
 using iPadDrawboard.Host.Models;
 using iPadDrawboard.Host.Native;
 using iPadDrawboard.Host.Server;
+using iPadDrawboard.Host.Update;
 using DrawingBitmap = System.Drawing.Bitmap;
 using DrawingColor = System.Drawing.Color;
 using DrawingFont = System.Drawing.Font;
@@ -49,6 +50,9 @@ public sealed class MainForm : Form
     private readonly Label _errorLabel;
 
     private readonly NotifyIcon _trayIcon;
+    private readonly Button _updateButton;
+    private ReleaseUpdateInfo? _pendingUpdate;
+    private bool _checkingUpdate;
     private bool _allowExit;
 
     public MainForm(
@@ -86,6 +90,11 @@ public sealed class MainForm : Form
             AutoSize = true
         };
         leftCard.Controls.Add(titleLabel);
+
+        _updateButton = CreateButton("檢查更新", 196, 12, 88, 26);
+        _updateButton.Font = new DrawingFont("Segoe UI", 8.5f);
+        _updateButton.Click += async (_, _) => await HandleUpdateButtonClickAsync();
+        leftCard.Controls.Add(_updateButton);
 
         var subtitleLabel = new Label
         {
@@ -507,6 +516,11 @@ public sealed class MainForm : Form
         // === System Tray ===
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("顯示主視窗", null, (_, _) => RestoreFromTray());
+        trayMenu.Items.Add("檢查更新", null, async (_, _) =>
+        {
+            RestoreFromTray();
+            await HandleUpdateButtonClickAsync();
+        });
         trayMenu.Items.Add(new ToolStripSeparator());
         trayMenu.Items.Add("結束程式", null, (_, _) =>
         {
@@ -531,6 +545,16 @@ public sealed class MainForm : Form
         _uiTimer = new WinFormsTimer { Interval = 50 };
         _uiTimer.Tick += (_, _) => RefreshTelemetry();
         _uiTimer.Start();
+
+        // Automatic background update check shortly after launch
+        Shown += async (_, _) =>
+        {
+            await Task.Delay(1500);
+            if (!IsDisposed)
+            {
+                await CheckForUpdateInternalAsync(interactive: false);
+            }
+        };
     }
 
     private static Panel CreateCard(int x, int y, int width, int height)
@@ -557,6 +581,147 @@ public sealed class MainForm : Form
         };
         btn.FlatAppearance.BorderColor = DrawingColor.FromArgb(72, 80, 100);
         return btn;
+    }
+
+    private async Task HandleUpdateButtonClickAsync()
+    {
+        if (_pendingUpdate is not null)
+        {
+            PromptAndInstallUpdate(_pendingUpdate);
+            return;
+        }
+
+        await CheckForUpdateInternalAsync(interactive: true);
+    }
+
+    private async Task CheckForUpdateInternalAsync(bool interactive)
+    {
+        if (_checkingUpdate || IsDisposed)
+            return;
+
+        _checkingUpdate = true;
+        string prevText = _updateButton.Text;
+        _updateButton.Enabled = false;
+        if (interactive)
+        {
+            _updateButton.Text = "檢查中...";
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var result = await AutoUpdater.CheckForUpdateAsync(cts.Token);
+
+            if (IsDisposed)
+                return;
+
+            if (!result.Success)
+            {
+                if (interactive)
+                {
+                    MessageBox.Show(
+                        $"無法檢查更新：{result.ErrorMessage}\n\n請確認網路連線正常，或稍後再試。",
+                        "檢查更新失敗",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+                return;
+            }
+
+            if (result.UpdateAvailable && result.Release is not null)
+            {
+                _pendingUpdate = result.Release;
+                _updateButton.Text = $"更新 {result.Release.TagName}";
+                _updateButton.BackColor = DrawingColor.FromArgb(40, 128, 82);
+                _updateButton.FlatAppearance.BorderColor = DrawingColor.FromArgb(72, 186, 122);
+
+                PromptAndInstallUpdate(result.Release);
+            }
+            else if (interactive)
+            {
+                MessageBox.Show(
+                    $"目前已是最新版本 (v{result.CurrentVersion.Major}.{result.CurrentVersion.Minor}.{result.CurrentVersion.Build})。",
+                    "檢查更新",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            if (!IsDisposed)
+            {
+                _updateButton.Enabled = true;
+                if (_pendingUpdate is null)
+                {
+                    _updateButton.Text = prevText == "檢查中..." ? "檢查更新" : prevText;
+                }
+            }
+        }
+    }
+
+    private void PromptAndInstallUpdate(ReleaseUpdateInfo release)
+    {
+        double sizeMb = release.AssetSizeBytes / (1024.0 * 1024.0);
+        string sizeText = sizeMb > 0 ? $"（約 {sizeMb:0.1} MB）" : string.Empty;
+
+        var answer = MessageBox.Show(
+            $"發現新版本 {release.TagName}（目前為 v{AutoUpdater.GetCurrentVersionString()}）{sizeText}。\n\n" +
+            "是否立即下載並自動覆蓋更新、重新啟動程式？\n（更新後會保留原本路徑，無需重設防火牆）",
+            "發現新版本",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Information);
+
+        if (answer != DialogResult.Yes)
+            return;
+
+        if (!AutoUpdater.CanSelfReplaceExecutable(out string? exePath, out string? reason) || exePath is null)
+        {
+            var openPage = MessageBox.Show(
+                $"{reason}\n\n是否改為開啟 GitHub Releases 下載頁面？",
+                "無法自動覆蓋更新",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+
+            if (openPage == DialogResult.Yes)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo { FileName = release.HtmlUrl, UseShellExecute = true });
+                }
+                catch { }
+            }
+            return;
+        }
+
+        using var progressForm = new UpdateProgressForm(release, exePath);
+        var dialogResult = progressForm.ShowDialog(this);
+
+        if (dialogResult == DialogResult.OK && !string.IsNullOrEmpty(progressForm.DownloadedTempPath))
+        {
+            try
+            {
+                AutoUpdater.LaunchSwapAndRestartScript(exePath, progressForm.DownloadedTempPath);
+                _allowExit = true;
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    $"啟動自動替換腳本失敗：{ex.Message}\n請手動前往 GitHub Releases 下載新版。",
+                    "更新失敗",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+        else if (dialogResult == DialogResult.Abort)
+        {
+            MessageBox.Show(
+                $"下載或驗證更新檔失敗：\n{progressForm.ErrorMessage}",
+                "更新失敗",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 
     private void OpenFirewallRule()
