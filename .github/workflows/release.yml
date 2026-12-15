@@ -85,10 +85,32 @@ jobs:
             Write-Host "Embedded index.html OK ($($index.Content.Length) bytes)"
 
             $js = Invoke-WebRequest -Uri "http://localhost:8765/app.js" -UseBasicParsing -TimeoutSec 5
-            if ($js.StatusCode -ne 200 -or $js.Content -notmatch "PACKET_SINGLE") {
+            if ($js.StatusCode -ne 200 -or $js.Content -notmatch "PACKET_VIDEO_FRAME") {
               throw "Embedded app.js check failed! Status=$($js.StatusCode)"
             }
             Write-Host "Embedded app.js OK ($($js.Content.Length) bytes)"
+
+            # Verify /ws/video streams a real JPEG frame (packet 0x20 + JPEG SOI 0xFF 0xD8)
+            $ws = [System.Net.WebSockets.ClientWebSocket]::new()
+            $cts = [System.Threading.CancellationTokenSource]::new(10000)
+            $ws.ConnectAsync([Uri]"ws://127.0.0.1:8765/ws/video", $cts.Token).GetAwaiter().GetResult()
+            $req = [byte[]]@(0x22)
+            $ws.SendAsync([ArraySegment[byte]]::new($req), [System.Net.WebSockets.WebSocketMessageType]::Binary, $true, $cts.Token).GetAwaiter().GetResult()
+            $ms = [System.IO.MemoryStream]::new()
+            $buf = [byte[]]::new(65536)
+            do {
+              $seg = [ArraySegment[byte]]::new($buf)
+              $res = $ws.ReceiveAsync($seg, $cts.Token).GetAwaiter().GetResult()
+              $ms.Write($buf, 0, $res.Count)
+            } while (-not $res.EndOfMessage)
+            $frameBytes = $ms.ToArray()
+            if ($frameBytes.Length -lt 30 -or $frameBytes[0] -ne 0x20 -or $frameBytes[18] -ne 0xFF -or $frameBytes[19] -ne 0xD8) {
+              throw "Video frame smoke test failed! len=$($frameBytes.Length), b0=$($frameBytes[0])"
+            }
+            $fw = [BitConverter]::ToUInt16($frameBytes, 2)
+            $fh = [BitConverter]::ToUInt16($frameBytes, 4)
+            Write-Host "Video WebSocket OK: received ${fw}x${fh} JPEG frame ($($frameBytes.Length) bytes)"
+            $ws.Dispose()
           } finally {
             if (-not $proc.HasExited) {
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -111,8 +133,9 @@ jobs:
           body: |
             ## iPad Drawboard Host (Windows x64 單一獨立執行檔)
 
-            ### 使用方式
+            ### 新功能與使用方式
             1. 下載下方 **`iPadDrawboard-win-x64.exe`** 並直接雙擊執行（免安裝 .NET Runtime、免解壓縮、免安裝驅動）。
-            2. Windows 防火牆跳出安全性警告時，請允許「私人網路」存取（TCP Port `8765`）。
+            2. 若 iPad 連不上，點一下視窗左下角 **「一鍵放行防火牆」** 即可自動清除封鎖規則並放行 Port `8765`。
             3. 用 iPad 相機掃描視窗上的 QR Code 以 Safari 開啟即可使用 Apple Pencil 繪圖！
+               - 點擊 iPad 頁面上方的 **「螢幕鏡像」** 可開啟即時 Windows 畫面串流（DXGI 硬體擷取＋局部更新，類 Cintiq 體驗）。
                - 建議在 Safari 點「分享 → 加入主畫面」以全螢幕模式執行。

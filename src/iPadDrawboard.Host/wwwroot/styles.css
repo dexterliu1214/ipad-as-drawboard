@@ -94,6 +94,16 @@ html, body {
   border-radius: 999px;
 }
 
+.meta-pill.hidden {
+  display: none;
+}
+
+.chip.mirror-on {
+  background: rgba(91, 227, 151, 0.2);
+  border-color: var(--ok);
+  color: #d9ffea;
+}
+
 .chip {
   border: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.04);

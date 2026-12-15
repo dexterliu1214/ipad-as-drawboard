@@ -22,7 +22,8 @@ internal static class Program
         var config = new TabletConfig();
         using var penInjector = new SyntheticPenInjector(config);
         var keyboard = new Win32Keyboard();
-        var server = new TabletWebServer(config, penInjector, keyboard, port);
+        using var streamService = new ScreenStreamService(config);
+        var server = new TabletWebServer(config, penInjector, keyboard, streamService, port);
 
         try
         {
@@ -40,7 +41,7 @@ internal static class Program
 
         try
         {
-            using var form = new MainForm(config, penInjector, server);
+            using var form = new MainForm(config, penInjector, server, streamService);
             WinFormsApp.Run(form);
         }
         finally

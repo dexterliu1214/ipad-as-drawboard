@@ -6,6 +6,10 @@
   const PACKET_BATCH = 0x02;
   const PACKET_PING = 0x10;
   const PACKET_PONG = 0x11;
+  const PACKET_VIDEO_FRAME = 0x20;
+  const PACKET_VIDEO_ACK = 0x21;
+  const PACKET_VIDEO_KEYFRAME_REQ = 0x22;
+  const VIDEO_HEADER_SIZE = 18;
 
   const EVT_LEAVE = 0;
   const EVT_HOVER = 1;
@@ -26,17 +30,23 @@
   const statusDot = document.getElementById("statusDot");
   const statusText = document.getElementById("statusText");
   const rttText = document.getElementById("rttText");
+  const fpsText = document.getElementById("fpsText");
   const monitorText = document.getElementById("monitorText");
   const hudPressure = document.getElementById("hudPressure");
   const hudTilt = document.getElementById("hudTilt");
   const toastEl = document.getElementById("toast");
 
+  const btnMirror = document.getElementById("btnMirror");
   const btnPencilOnly = document.getElementById("btnPencilOnly");
   const btnTrail = document.getElementById("btnTrail");
   const btnDock = document.getElementById("btnDock");
   const btnFullscreen = document.getElementById("btnFullscreen");
   const btnEraser = document.getElementById("btnEraser");
   const btnBarrel = document.getElementById("btnBarrel");
+
+  // Offscreen persistent canvas for mirrored Windows desktop
+  const videoCanvas = document.createElement("canvas");
+  const videoCtx = videoCanvas.getContext("2d", { alpha: false });
 
   // === State ===
   const state = {
@@ -49,9 +59,20 @@
     monitorWidth: 1920,
     monitorHeight: 1080,
     lockAspect: true,
+    hostStreamEnabled: true,
+
+    // Screen mirroring (Phase 3)
+    mirrorEnabled: false,
+    videoWs: null,
+    videoReconnectTimer: null,
+    videoHasFrame: false,
+    videoDecodeChain: Promise.resolve(),
+    videoFrameCount: 0,
+    videoFpsClock: performance.now(),
 
     pencilOnly: true,
     showTrail: true,
+    trailBeforeMirror: true,
     eraserMode: false,
     barrelHeld: false,
     dockModeIndex: 0, // 0: left, 1: right, 2: hidden
@@ -198,11 +219,196 @@
         state.monitorWidth = Math.max(1, msg.monitorWidth || 1920);
         state.monitorHeight = Math.max(1, msg.monitorHeight || 1080);
         state.lockAspect = Boolean(msg.lockAspect);
+        if (typeof msg.streamEnabled === "boolean") {
+          state.hostStreamEnabled = msg.streamEnabled;
+        }
         monitorText.textContent = `${state.monitorWidth}×${state.monitorHeight}`;
         computePadRect();
       }
     } catch {
       // ignore malformed JSON
+    }
+  }
+
+  // === Screen Mirroring WebSocket (/ws/video) ===
+  const videoAckBuf = new ArrayBuffer(5);
+  const videoAckView = new DataView(videoAckBuf);
+  videoAckView.setUint8(0, PACKET_VIDEO_ACK);
+
+  function sendVideoAck(seq) {
+    if (!state.videoWs || state.videoWs.readyState !== WebSocket.OPEN) return;
+    videoAckView.setUint32(1, seq, true);
+    state.videoWs.send(videoAckBuf);
+  }
+
+  function decodeJpegBlob(blob) {
+    if (typeof createImageBitmap === "function") {
+      return createImageBitmap(blob);
+    }
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = (err) => {
+        URL.revokeObjectURL(url);
+        reject(err);
+      };
+      img.src = url;
+    });
+  }
+
+  function handleVideoFrame(buffer) {
+    if (buffer.byteLength <= VIDEO_HEADER_SIZE) return;
+    const dv = new DataView(buffer);
+    if (dv.getUint8(0) !== PACKET_VIDEO_FRAME) return;
+
+    const flags = dv.getUint8(1);
+    const isFull = (flags & 0x01) !== 0;
+    const fullW = dv.getUint16(2, true);
+    const fullH = dv.getUint16(4, true);
+    const rectX = dv.getUint16(6, true);
+    const rectY = dv.getUint16(8, true);
+    const rectW = dv.getUint16(10, true);
+    const rectH = dv.getUint16(12, true);
+    const seq = dv.getUint32(14, true);
+
+    const jpegBytes = new Uint8Array(buffer, VIDEO_HEADER_SIZE);
+    const blob = new Blob([jpegBytes], { type: "image/jpeg" });
+
+    // Chain decodes sequentially so dirty-rect patches always apply in exact order
+    state.videoDecodeChain = state.videoDecodeChain
+      .then(() => decodeJpegBlob(blob))
+      .then((img) => {
+        if (!state.mirrorEnabled) {
+          if (typeof img.close === "function") img.close();
+          return;
+        }
+
+        if (videoCanvas.width !== fullW || videoCanvas.height !== fullH) {
+          videoCanvas.width = fullW;
+          videoCanvas.height = fullH;
+        }
+
+        if (isFull) {
+          videoCtx.drawImage(img, 0, 0, fullW, fullH);
+        } else {
+          videoCtx.drawImage(img, rectX, rectY, rectW, rectH);
+        }
+
+        if (typeof img.close === "function") {
+          img.close();
+        }
+
+        state.videoHasFrame = true;
+        state.videoFrameCount++;
+
+        const now = performance.now();
+        const elapsed = now - state.videoFpsClock;
+        if (elapsed >= 1000) {
+          const fps = Math.round((state.videoFrameCount * 1000) / elapsed);
+          fpsText.textContent = `${fps} fps`;
+          state.videoFrameCount = 0;
+          state.videoFpsClock = now;
+        }
+
+        sendVideoAck(seq);
+      })
+      .catch(() => {
+        sendVideoAck(seq);
+      });
+  }
+
+  function connectVideo() {
+    clearTimeout(state.videoReconnectTimer);
+    if (!state.mirrorEnabled) return;
+
+    if (state.videoWs) {
+      try { state.videoWs.close(); } catch {}
+      state.videoWs = null;
+    }
+
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${location.host}/ws/video`;
+    let vws;
+    try {
+      vws = new WebSocket(wsUrl);
+    } catch {
+      scheduleVideoReconnect();
+      return;
+    }
+
+    vws.binaryType = "arraybuffer";
+    state.videoWs = vws;
+
+    vws.onopen = () => {
+      state.videoFrameCount = 0;
+      state.videoFpsClock = performance.now();
+      fpsText.textContent = "連線中";
+      fpsText.classList.remove("hidden");
+      // Request fresh full keyframe
+      const req = new Uint8Array([PACKET_VIDEO_KEYFRAME_REQ]);
+      vws.send(req);
+    };
+
+    vws.onmessage = (ev) => {
+      if (ev.data instanceof ArrayBuffer) {
+        handleVideoFrame(ev.data);
+      }
+    };
+
+    vws.onclose = () => {
+      if (state.videoWs === vws) {
+        state.videoWs = null;
+      }
+      if (state.mirrorEnabled) {
+        fpsText.textContent = "重連中";
+        scheduleVideoReconnect();
+      }
+    };
+
+    vws.onerror = () => {};
+  }
+
+  function scheduleVideoReconnect() {
+    clearTimeout(state.videoReconnectTimer);
+    if (!state.mirrorEnabled) return;
+    state.videoReconnectTimer = setTimeout(connectVideo, 1200);
+  }
+
+  function disconnectVideo() {
+    clearTimeout(state.videoReconnectTimer);
+    if (state.videoWs) {
+      try { state.videoWs.close(); } catch {}
+      state.videoWs = null;
+    }
+    state.videoHasFrame = false;
+    fpsText.classList.add("hidden");
+  }
+
+  function setMirrorEnabled(enabled) {
+    state.mirrorEnabled = enabled;
+    btnMirror.classList.toggle("mirror-on", enabled);
+    btnMirror.textContent = enabled ? "鏡像中" : "螢幕鏡像";
+
+    if (enabled) {
+      state.trailBeforeMirror = state.showTrail;
+      state.showTrail = false;
+      btnTrail.classList.remove("active");
+      state.trails.length = 0;
+      computePadRect();
+      connectVideo();
+      showToast(state.hostStreamEnabled
+        ? "已開啟螢幕鏡像（筆尖 1:1 對齊畫面）"
+        : "Windows 端目前關閉了螢幕串流，請在電腦端勾選啟用");
+    } else {
+      disconnectVideo();
+      state.showTrail = state.trailBeforeMirror;
+      btnTrail.classList.toggle("active", state.showTrail);
+      computePadRect();
+      showToast("已切換回純繪圖板模式");
     }
   }
 
@@ -269,7 +475,7 @@
   }
 
   function computePadRect() {
-    const padMargin = 16;
+    const padMargin = state.mirrorEnabled ? 6 : 16;
     const availW = Math.max(40, state.canvasCssW - padMargin * 2);
     const availH = Math.max(40, state.canvasCssH - padMargin * 2);
 
@@ -514,6 +720,10 @@
   }, { passive: false });
 
   // === Express Keys & Topbar Controls ===
+  btnMirror.addEventListener("click", () => {
+    setMirrorEnabled(!state.mirrorEnabled);
+  });
+
   btnPencilOnly.addEventListener("click", () => {
     state.pencilOnly = !state.pencilOnly;
     btnPencilOnly.classList.toggle("active", state.pencilOnly);
@@ -632,6 +842,9 @@
       if (!state.connected) {
         connect();
       }
+      if (state.mirrorEnabled && (!state.videoWs || state.videoWs.readyState !== WebSocket.OPEN)) {
+        connectVideo();
+      }
     } else {
       sendJson({ type: "key", action: "releaseAll" });
     }
@@ -651,21 +864,29 @@
     ctx.fillStyle = "#0e1015";
     ctx.fillRect(0, 0, w, h);
 
-    // Active mapped tablet surface
-    ctx.fillStyle = "#161a23";
-    ctx.fillRect(r.x, r.y, r.w, r.h);
+    // Active mapped tablet surface (mirrored Windows screen OR dark grid pad)
+    if (state.mirrorEnabled && state.videoHasFrame && videoCanvas.width > 0) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(videoCanvas, r.x, r.y, r.w, r.h);
+    } else {
+      ctx.fillStyle = "#161a23";
+      ctx.fillRect(r.x, r.y, r.w, r.h);
 
-    // Subtle dot grid inside mapped area
-    ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
-    const step = 36;
-    for (let gx = r.x + step; gx < r.x + r.w - 8; gx += step) {
-      for (let gy = r.y + step; gy < r.y + r.h - 8; gy += step) {
-        ctx.fillRect(gx, gy, 1.5, 1.5);
+      // Subtle dot grid inside mapped area
+      ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
+      const step = 36;
+      for (let gx = r.x + step; gx < r.x + r.w - 8; gx += step) {
+        for (let gy = r.y + step; gy < r.y + r.h - 8; gy += step) {
+          ctx.fillRect(gx, gy, 1.5, 1.5);
+        }
       }
     }
 
     // Active border
-    ctx.strokeStyle = state.connected ? "rgba(77, 163, 255, 0.55)" : "rgba(245, 185, 70, 0.45)";
+    ctx.strokeStyle = state.mirrorEnabled
+      ? "rgba(91, 227, 151, 0.45)"
+      : (state.connected ? "rgba(77, 163, 255, 0.55)" : "rgba(245, 185, 70, 0.45)");
     ctx.lineWidth = 1.5;
     ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
 

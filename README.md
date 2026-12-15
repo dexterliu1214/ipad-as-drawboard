@@ -5,6 +5,10 @@
 - **iPad 端免安裝 App、免 Xcode 簽名**：透過 Safari 掃碼開啟（支援「加入主畫面」全螢幕 PWA）。
 - **Windows 端免裝核心驅動**：使用 Windows 10 (1809+) / Windows 11 內建的 `CreateSyntheticPointerDevice` / `InjectSyntheticPointerInput` API 注入原生手寫筆事件。
 - **支援完整筆跡資訊**：座標、壓感（`0~1024` + 自訂 Gamma 曲線）、X/Y 傾角（`-90°~+90°`）、Apple Pencil 懸停游標（支援懸停之 iPad 機型）、橡皮擦 Pen Flag、右鍵筆鍵。
+- **螢幕畫面即時鏡像（類 Cintiq / Astropad 模式）**：
+  - 使用 **DXGI Desktop Duplication (Direct3D 11)** 高效能擷取目標螢幕（並自動支援 GDI `BitBlt` 備援以相容雙顯卡筆電與多螢幕合併）。
+  - 採用 **32×32 區塊差異偵測（Dirty-Rect 局部更新）**＋獨立 `/ws/video` 串流通道＋滑動視窗 ACK 背壓控制，畫筆局部筆觸只需傳輸數 KB 即可 60 FPS 更新，且完全不影響 Apple Pencil 筆跡延遲。
+  - 支援在 Windows 端即時調整解析度上限（`1280px` / `1600px` / `1920px` / 原生）、目標幀率（`30 / 60 FPS`）、畫質與游標顯示。
 - **繪圖體驗強化**：防手掌誤觸（僅接收 Apple Pencil）、多螢幕與長寬比鎖定（避免畫圓變橢圓）、可左右切換的側邊快捷鍵列（含按住型 `Space`/`Alt`/`Shift`/`Ctrl`）、雙指復原 / 三指重做手勢。
 
 ---

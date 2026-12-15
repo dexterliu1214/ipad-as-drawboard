@@ -20,6 +20,7 @@ public sealed class TabletWebServer : IAsyncDisposable
     private readonly TabletConfig _config;
     private readonly SyntheticPenInjector _penInjector;
     private readonly Win32Keyboard _keyboard;
+    private readonly ScreenStreamService _streamService;
     private readonly int _port;
 
     private readonly object _sessionLock = new();
@@ -58,11 +59,13 @@ public sealed class TabletWebServer : IAsyncDisposable
         TabletConfig config,
         SyntheticPenInjector penInjector,
         Win32Keyboard keyboard,
+        ScreenStreamService streamService,
         int port = 8765)
     {
         _config = config;
         _penInjector = penInjector;
         _keyboard = keyboard;
+        _streamService = streamService;
         _port = port;
 
         _config.Changed += OnConfigChanged;
@@ -120,11 +123,13 @@ public sealed class TabletWebServer : IAsyncDisposable
         {
             status = "ok",
             deviceReady = _penInjector.IsDeviceReady,
+            streamEnabled = _config.StreamEnabled,
             webRoot = hasDiskWebRoot ? webRoot : "(embedded)",
             resources = typeof(TabletWebServer).Assembly.GetManifestResourceNames()
         }));
 
         app.Map("/ws", HandleWebSocketEndpointAsync);
+        app.Map("/ws/video", _streamService.HandleVideoWebSocketAsync);
 
         _app = app;
         await app.StartAsync(ct);
@@ -486,6 +491,7 @@ public sealed class TabletWebServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _config.Changed -= OnConfigChanged;
+        _streamService.StopActiveSession();
 
         WebSocket? socket;
         CancellationTokenSource? sessionCts;

@@ -22,6 +22,7 @@ public sealed class MainForm : Form
     private readonly TabletConfig _config;
     private readonly SyntheticPenInjector _penInjector;
     private readonly TabletWebServer _server;
+    private readonly ScreenStreamService _streamService;
     private readonly WinFormsTimer _uiTimer;
 
     private readonly PictureBox _qrPictureBox;
@@ -30,6 +31,14 @@ public sealed class MainForm : Form
     private readonly ComboBox _monitorComboBox;
     private readonly CheckBox _lockAspectCheckBox;
     private readonly TrackBoxPanel _gammaPanel;
+
+    private readonly CheckBox _streamEnabledCheckBox;
+    private readonly CheckBox _showCursorCheckBox;
+    private readonly ComboBox _resolutionComboBox;
+    private readonly ComboBox _fpsComboBox;
+    private readonly TrackBar _qualityTrackBar;
+    private readonly Label _qualityValueLabel;
+    private readonly Label _streamTelemetryLabel;
 
     private readonly Label _connectionBadge;
     private readonly Label _penStateLabel;
@@ -45,19 +54,21 @@ public sealed class MainForm : Form
     public MainForm(
         TabletConfig config,
         SyntheticPenInjector penInjector,
-        TabletWebServer server)
+        TabletWebServer server,
+        ScreenStreamService streamService)
     {
         _config = config;
         _penInjector = penInjector;
         _server = server;
+        _streamService = streamService;
 
-        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.2";
-        Text = $"iPad Drawboard Host v{version} — Windows Ink 繪圖板接收端";
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.2.0";
+        Text = $"iPad Drawboard Host v{version} — Windows Ink 繪圖板 & 螢幕鏡像";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new DrawingSize(760, 520);
+        ClientSize = new DrawingSize(760, 676);
         BackColor = DrawingColor.FromArgb(24, 26, 32);
         ForeColor = DrawingColor.FromArgb(238, 240, 245);
         Font = new DrawingFont("Segoe UI", 9.5f);
@@ -337,6 +348,162 @@ public sealed class MainForm : Form
         _gammaPanel.Size = new DrawingSize(376, 80);
         settingsCard.Controls.Add(_gammaPanel);
 
+        // === Bottom full-width card: Screen Mirroring (Phase 3) ===
+        var streamCard = CreateCard(18, 514, 724, 146);
+        Controls.Add(streamCard);
+
+        var streamHeader = new Label
+        {
+            Text = "螢幕畫面串流 (類 Cintiq 鏡像)",
+            Font = new DrawingFont("Segoe UI", 11f, DrawingFontStyle.Bold),
+            ForeColor = DrawingColor.White,
+            Location = new DrawingPoint(16, 12),
+            AutoSize = true
+        };
+        streamCard.Controls.Add(streamHeader);
+
+        _streamTelemetryLabel = new Label
+        {
+            Text = "待機中（iPad 開啟鏡像後自動開始）",
+            Location = new DrawingPoint(280, 14),
+            Size = new DrawingSize(428, 22),
+            TextAlign = ContentAlignment.MiddleRight,
+            ForeColor = DrawingColor.FromArgb(145, 195, 255)
+        };
+        streamCard.Controls.Add(_streamTelemetryLabel);
+
+        _streamEnabledCheckBox = new CheckBox
+        {
+            Text = "啟用螢幕串流至 iPad",
+            Checked = _config.StreamEnabled,
+            Location = new DrawingPoint(16, 46),
+            Size = new DrawingSize(186, 24),
+            ForeColor = DrawingColor.FromArgb(225, 230, 240)
+        };
+        _streamEnabledCheckBox.CheckedChanged += (_, _) =>
+        {
+            _config.StreamEnabled = _streamEnabledCheckBox.Checked;
+        };
+        streamCard.Controls.Add(_streamEnabledCheckBox);
+
+        _showCursorCheckBox = new CheckBox
+        {
+            Text = "顯示 Windows 游標",
+            Checked = _config.StreamShowCursor,
+            Location = new DrawingPoint(210, 46),
+            Size = new DrawingSize(166, 24),
+            ForeColor = DrawingColor.FromArgb(225, 230, 240)
+        };
+        _showCursorCheckBox.CheckedChanged += (_, _) =>
+        {
+            _config.StreamShowCursor = _showCursorCheckBox.Checked;
+        };
+        streamCard.Controls.Add(_showCursorCheckBox);
+
+        var fpsLabel = new Label
+        {
+            Text = "目標幀率：",
+            Location = new DrawingPoint(392, 49),
+            AutoSize = true,
+            ForeColor = DrawingColor.FromArgb(180, 188, 204)
+        };
+        streamCard.Controls.Add(fpsLabel);
+
+        _fpsComboBox = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Location = new DrawingPoint(466, 45),
+            Size = new DrawingSize(92, 26),
+            BackColor = DrawingColor.FromArgb(36, 40, 50),
+            ForeColor = DrawingColor.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        _fpsComboBox.Items.AddRange(["30 FPS", "60 FPS"]);
+        _fpsComboBox.SelectedIndex = _config.StreamFps >= 50 ? 1 : 0;
+        _fpsComboBox.SelectedIndexChanged += (_, _) =>
+        {
+            _config.StreamFps = _fpsComboBox.SelectedIndex == 0 ? 30 : 60;
+        };
+        streamCard.Controls.Add(_fpsComboBox);
+
+        var qualityLabel = new Label
+        {
+            Text = "畫質：",
+            Location = new DrawingPoint(574, 49),
+            AutoSize = true,
+            ForeColor = DrawingColor.FromArgb(180, 188, 204)
+        };
+        streamCard.Controls.Add(qualityLabel);
+
+        _qualityValueLabel = new Label
+        {
+            Text = $"{_config.StreamQuality}%",
+            Location = new DrawingPoint(622, 49),
+            Size = new DrawingSize(86, 20),
+            TextAlign = ContentAlignment.MiddleRight,
+            ForeColor = DrawingColor.FromArgb(120, 200, 255)
+        };
+        streamCard.Controls.Add(_qualityValueLabel);
+
+        var resLabel = new Label
+        {
+            Text = "解析度上限：",
+            Location = new DrawingPoint(16, 86),
+            AutoSize = true,
+            ForeColor = DrawingColor.FromArgb(180, 188, 204)
+        };
+        streamCard.Controls.Add(resLabel);
+
+        _resolutionComboBox = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Location = new DrawingPoint(104, 82),
+            Size = new DrawingSize(222, 26),
+            BackColor = DrawingColor.FromArgb(36, 40, 50),
+            ForeColor = DrawingColor.White,
+            FlatStyle = FlatStyle.Flat
+        };
+        _resolutionComboBox.Items.Add(new ResolutionOption(1280, "1280px（省頻寬 / 最低延遲）"));
+        _resolutionComboBox.Items.Add(new ResolutionOption(1600, "1600px（均衡推薦）"));
+        _resolutionComboBox.Items.Add(new ResolutionOption(1920, "1920px（Full HD 高畫質）"));
+        _resolutionComboBox.Items.Add(new ResolutionOption(0, "原生解析度（最高頻寬）"));
+        _resolutionComboBox.SelectedIndex = 1;
+        _resolutionComboBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (_resolutionComboBox.SelectedItem is ResolutionOption opt)
+            {
+                _config.StreamMaxWidth = opt.MaxWidth;
+            }
+        };
+        streamCard.Controls.Add(_resolutionComboBox);
+
+        _qualityTrackBar = new TrackBar
+        {
+            Location = new DrawingPoint(344, 80),
+            Size = new DrawingSize(366, 34),
+            Minimum = 50,
+            Maximum = 92,
+            Value = _config.StreamQuality,
+            TickFrequency = 6,
+            BackColor = DrawingColor.FromArgb(32, 35, 44)
+        };
+        _qualityTrackBar.ValueChanged += (_, _) =>
+        {
+            _config.StreamQuality = _qualityTrackBar.Value;
+            _qualityValueLabel.Text = $"{_qualityTrackBar.Value}%";
+        };
+        streamCard.Controls.Add(_qualityTrackBar);
+
+        var streamTip = new Label
+        {
+            Text = "提示：在 iPad 繪圖板上方開啟「螢幕鏡像」，畫面會自動對齊映射到 iPad 畫板區域（DXGI 硬體擷取＋局部更新）。",
+            ForeColor = DrawingColor.FromArgb(145, 155, 172),
+            Location = new DrawingPoint(16, 118),
+            Size = new DrawingSize(692, 20),
+            Font = new DrawingFont("Segoe UI", 8.5f)
+        };
+        streamCard.Controls.Add(streamTip);
+
         // === System Tray ===
         var trayMenu = new ContextMenuStrip();
         trayMenu.Items.Add("顯示主視窗", null, (_, _) => RestoreFromTray());
@@ -593,6 +760,19 @@ public sealed class MainForm : Form
         {
             _errorLabel.Text = "Windows Ink 虛擬筆運作正常";
             _errorLabel.ForeColor = DrawingColor.FromArgb(110, 215, 150);
+        }
+
+        var streamSnap = _streamService.GetTelemetry();
+        if (streamSnap.IsStreaming && streamSnap.OutputWidth > 0)
+        {
+            _streamTelemetryLabel.Text =
+                $"● {streamSnap.Engine} | {streamSnap.Fps:0} FPS | {streamSnap.BandwidthMbps:0.0} Mbps | {streamSnap.OutputWidth}×{streamSnap.OutputHeight}";
+            _streamTelemetryLabel.ForeColor = DrawingColor.FromArgb(95, 225, 145);
+        }
+        else
+        {
+            _streamTelemetryLabel.Text = streamSnap.StatusText;
+            _streamTelemetryLabel.ForeColor = DrawingColor.FromArgb(155, 168, 192);
         }
     }
 

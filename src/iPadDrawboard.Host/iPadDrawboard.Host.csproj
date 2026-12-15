@@ -7,14 +7,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>iPadDrawboard.Host</AssemblyName>
     <RootNamespace>iPadDrawboard.Host</RootNamespace>
-    <Version>0.1.2</Version>
-    <Description>Use iPad + Apple Pencil as a Windows Ink drawing tablet over Wi-Fi</Description>
+    <Version>0.2.0</Version>
+    <Description>Use iPad + Apple Pencil as a Windows Ink drawing tablet and mirrored pen display over Wi-Fi</Description>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
+    <PackageReference Include="Vortice.DXGI" Version="3.6.2" />
   </ItemGroup>
 
   <ItemGroup>
